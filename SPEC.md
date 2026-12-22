@@ -27,7 +27,8 @@ clip2gif/
 │   │   └── gif.ts               # GifOptions, TrimRange, ConversionProgress 타입
 │   ├── workers/
 │   │   ├── gifEncoder.worker.ts # gifenc 기반 백그라운드 GIF 인코딩 워커
-│   │   └── gifCrop.worker.ts    # 완성된 GIF 를 잘라 다시 기록하는 워커
+│   │   ├── gifCrop.worker.ts    # 완성된 GIF 를 잘라 다시 기록하는 워커
+│   │   └── gifText.worker.ts    # 완성된 GIF 의 모든 프레임에 텍스트 이미지를 덮는 워커
 │   ├── utils/
 │   │   ├── frameExtractor.ts    # <video> + <canvas> 기반 구간 프레임 추출기
 │   │   ├── timeFormat.ts        # 초 -> MM:SS.s 포맷팅 유틸
@@ -36,7 +37,11 @@ clip2gif/
 │   │   ├── palette.ts           # 프레임별 팔레트 생성 정밀도 선택 (속도/화질)
 │   │   ├── crop.ts              # 자르기 영역 계산 (이동, 크기 조절, 비율 고정)
 │   │   ├── gifDecode.ts         # GIF 디코더 (LZW), 프레임 단위 스트리밍
-│   │   └── gifCrop.ts           # GIF 자르기 (디코딩 → 영역 추출 → 같은 팔레트로 재기록)
+│   │   ├── gifCrop.ts           # GIF 자르기 (디코딩 → 영역 추출 → 같은 팔레트로 재기록)
+│   │   ├── textOverlay.ts       # 텍스트 줄바꿈·배치·위치 제한·픽셀 합성 (순수 함수)
+│   │   ├── textRender.ts        # 텍스트를 canvas 에 그리기 (미리보기와 결과 공용)
+│   │   ├── gifText.ts           # GIF 텍스트 넣기 (디코딩 → 합성 → 팔레트 재생성 → 기록)
+│   │   └── gifJobClient.ts      # 자르기·텍스트 워커 공통 실행부 (진행률, 취소)
 │   ├── hooks/
 │   │   └── useGifConverter.ts   # 프레임 추출 + 워커 인코딩 상태 관리 훅
 │   └── components/
@@ -46,7 +51,8 @@ clip2gif/
 │       ├── TimelineTrimmer.tsx  # 듀얼 핸들 구간 선택 슬라이더 + ±0.1s 미세조정
 │       ├── OptionsPanel.tsx     # FPS, 해상도, 속도, 재생 방식 설정 UI
 │       ├── ResultModal.tsx      # 변환 결과 미리보기, 용량 표시, 자르기, 저장/공유
-│       └── GifCropper.tsx       # GIF 자르기 화면 (영역 선택, 비율 프리셋)
+│       ├── GifCropper.tsx       # GIF 자르기 화면 (영역 선택, 비율 프리셋)
+│       └── TextEditor.tsx       # 텍스트 넣기 화면 (입력, 색, 테두리, 크기, 끌어서 위치 이동)
 ├── index.html
 ├── package.json
 ├── tailwind.config.js
@@ -85,6 +91,7 @@ clip2gif/
 - **인라인 재생 필수:** `<video>` 태그에 반드시 `playsInline`, `muted` 속성을 추가하여 아이폰에서 전체 화면 플레이어로 강제 전환되는 현상 방지.
 - **변환 취소:** `AbortController`를 사용해 변환 도중 취소 버튼 클릭 시 `seek` 루프 중단 및 Worker 종료.
 - **공유 기능:** `navigator.canShare({ files: [gifFile] })` 지원 시 네이티브 공유 시트 호출, 미지원 환경에서는 일반 파일 다운로드로 폴백.
+- **저장 위치 선택:** File System Access API(`window.showSaveFilePicker`, Chrome·Edge 데스크톱)를 지원하면 저장 대화상자로 위치와 이름을 고르고, 미지원(iOS Safari, Firefox, 대부분의 모바일)이면 `<a download>`로 폴백. 파일 이름 정리는 순수 함수 `sanitizeGifBaseName`으로 분리.
 
 ### 3.4. 지금 만들기 - 카메라 촬영 (`CameraRecorder` + `camera.ts`)
 - **카메라 열기:** `navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal }, width: { ideal: 1280 }, height: { ideal: 720 } } })`. HTTPS(또는 localhost)에서만 동작하며, 미지원 환경에서는 버튼을 숨김(`isCameraSupported`).
@@ -102,3 +109,9 @@ clip2gif/
 - **영역 계산:** `moveCrop`, `resizeCrop`(반대쪽 모서리 고정, 최소 32px, 비율 고정 지원), `fitAspect`, `roundCrop`을 순수 함수로 분리해 단위 테스트. 화면 좌표 이동량은 표시 배율로 나눠 GIF 픽셀로 환산.
 - **조작:** Pointer Events + `touch-action: none`. 모서리 핸들의 터치 영역은 44px.
 - **상태:** `ResultModal`이 원본 결과와 현재(잘라낸) 결과를 따로 보관. 자르기는 항상 원본에서 다시 수행하므로 `다시 자르기`·`원본으로`가 가능. 진행 중 취소는 `AbortController`로 워커 종료.
+
+### 3.6. 텍스트 넣기 (`TextEditor` + `textOverlay.ts` + `textRender.ts` + `gifText.ts`)
+- **글자 그리기:** 메인 스레드의 `<canvas>`에 GIF 원래 크기로 글자를 그림(기기 글꼴로 한글 표시, `strokeText` 테두리 + `fillText`). 같은 함수(`drawTextOverlay`)로 편집 미리보기도 그리고, CSS로 확대·축소해 GIF 위에 겹쳐 보여주므로 보이는 그대로 저장됨.
+- **합성:** `getImageData`로 얻은 텍스트 RGBA를 Transferable로 `gifText.worker.ts`에 넘김. 워커는 프레임을 하나씩 디코딩 → 팔레트 색으로 풀면서 텍스트를 알파 합성(`compositeOverlay`) → 글자 색이 원래 팔레트에 없을 수 있으므로 변환 때와 같은 방식(`quantize` + `pickQuantizeFormat`)으로 팔레트를 다시 만들어 기록. 프레임별 표시 시간은 유지.
+- **배치 계산:** 줄바꿈(`wrapText`), 글 상자 크기(`layoutText`), 위치 제한(`clampTextCenter`)은 측정 함수를 주입받는 순수 함수로 분리해 단위 테스트. 위치·크기는 GIF 크기 대비 비율로 저장해 자르기로 크기가 바뀌어도 그대로 다시 적용.
+- **상태:** 원본 → 자르기(`cropped`) → 텍스트(`current`) 순서로 항상 다시 만듦. 다시 자르면 넣어 둔 텍스트를 새 크기에 자동으로 다시 넣고, 진행률은 두 단계로 나눠 표시.

@@ -1,15 +1,12 @@
 /// <reference lib="webworker" />
 import type { CropRect } from '../utils/crop'
 import { cropGifBytes } from '../utils/gifCrop'
+import type { GifJobResponse } from '../utils/gifJobClient'
 
 export type GifCropRequest = { buffer: ArrayBuffer; rect: CropRect }
-export type GifCropResponse =
-  | { type: 'progress'; done: number }
-  | { type: 'done'; buffer: ArrayBuffer; frameCount: number }
-  | { type: 'error'; message: string }
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope
-const post = (msg: GifCropResponse, transfer: Transferable[] = []) => ctx.postMessage(msg, transfer)
+const post = (msg: GifJobResponse, transfer: Transferable[] = []) => ctx.postMessage(msg, transfer)
 
 ctx.onmessage = (e: MessageEvent<GifCropRequest>) => {
   try {
