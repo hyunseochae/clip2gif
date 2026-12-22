@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { GIFEncoder, applyPalette, quantize, type GIFEncoderInstance } from 'gifenc'
 import type { EncoderRequest, EncoderResponse } from '../types/gif'
+import { pickQuantizeFormat } from '../utils/palette'
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope
 const post = (msg: EncoderResponse, transfer: Transferable[] = []) => ctx.postMessage(msg, transfer)
@@ -27,8 +28,10 @@ ctx.onmessage = (e: MessageEvent<EncoderRequest>) => {
         if (!gif) throw new Error('encoder not initialized')
         // 프레임은 전달받은 순서대로 즉시 인코딩하고 버린다 (원본 RGBA 를 쌓아두지 않음)
         const rgba = new Uint8ClampedArray(msg.buffer)
-        const palette = quantize(rgba, 256)
-        const index = applyPalette(rgba, palette)
+        // 색 종류가 많은 프레임은 거친 히스토그램으로 팔레트를 만들어 속도를 지키고,
+        // 픽셀을 팔레트에 맞추는 단계는 항상 정밀하게 한다
+        const palette = quantize(rgba, 256, { format: pickQuantizeFormat(rgba) })
+        const index = applyPalette(rgba, palette, 'rgb565')
         gif.writeFrame(index, width, height, { palette, delay, repeat: 0 })
         encoded += 1
         post({ type: 'progress', encoded })

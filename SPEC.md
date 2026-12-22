@@ -26,12 +26,17 @@ clip2gif/
 │   ├── types/
 │   │   └── gif.ts               # GifOptions, TrimRange, ConversionProgress 타입
 │   ├── workers/
-│   │   └── gifEncoder.worker.ts # gifenc 기반 백그라운드 GIF 인코딩 워커
+│   │   ├── gifEncoder.worker.ts # gifenc 기반 백그라운드 GIF 인코딩 워커
+│   │   └── gifCrop.worker.ts    # 완성된 GIF 를 잘라 다시 기록하는 워커
 │   ├── utils/
 │   │   ├── frameExtractor.ts    # <video> + <canvas> 기반 구간 프레임 추출기
 │   │   ├── timeFormat.ts        # 초 -> MM:SS.s 포맷팅 유틸
 │   │   ├── shareOrDownload.ts   # 파일 다운로드 및 Web Share API 래퍼
-│   │   └── camera.ts            # 카메라 촬영 지원 여부, 녹화 형식 선택, 오류 문구
+│   │   ├── camera.ts            # 카메라 촬영 지원 여부, 녹화 형식 선택, 오류 문구
+│   │   ├── palette.ts           # 프레임별 팔레트 생성 정밀도 선택 (속도/화질)
+│   │   ├── crop.ts              # 자르기 영역 계산 (이동, 크기 조절, 비율 고정)
+│   │   ├── gifDecode.ts         # GIF 디코더 (LZW), 프레임 단위 스트리밍
+│   │   └── gifCrop.ts           # GIF 자르기 (디코딩 → 영역 추출 → 같은 팔레트로 재기록)
 │   ├── hooks/
 │   │   └── useGifConverter.ts   # 프레임 추출 + 워커 인코딩 상태 관리 훅
 │   └── components/
@@ -40,7 +45,8 @@ clip2gif/
 │       ├── VideoPreview.tsx     # 선택 구간 자동 루프 비디오 플레이어
 │       ├── TimelineTrimmer.tsx  # 듀얼 핸들 구간 선택 슬라이더 + ±0.1s 미세조정
 │       ├── OptionsPanel.tsx     # FPS, 해상도, 속도, 재생 방식 설정 UI
-│       └── ResultModal.tsx      # 변환 결과 미리보기, 용량 표시, 저장/공유
+│       ├── ResultModal.tsx      # 변환 결과 미리보기, 용량 표시, 자르기, 저장/공유
+│       └── GifCropper.tsx       # GIF 자르기 화면 (영역 선택, 비율 프리셋)
 ├── index.html
 ├── package.json
 ├── tailwind.config.js
@@ -71,6 +77,7 @@ clip2gif/
 3. **인코딩 (Web Worker - `gifenc`):**
    - 추출된 `Uint8ClampedArray` 버퍼를 `Transferable`로 Worker에 전달 (메모리 복사 비용 제로).
    - Worker 내부에서 `quantize(data, 256)`로 팔레트 생성 후 `applyPalette`, `gif.writeFrame(...)` 호출.
+   - `quantize`는 색 히스토그램 칸 수의 제곱에 비례해 느려지므로, 프레임의 색 종류(rgb565 기준)가 4,096개 이하면 `rgb565`, 넘으면 `rgb444` 히스토그램으로 팔레트를 생성(`pickQuantizeFormat`). 픽셀을 팔레트에 맞추는 `applyPalette`는 항상 `rgb565`로 수행. (노이즈가 많은 실제 촬영 영상에서 프레임당 0.5~1초 걸리던 것을 0.1초 이내로 유지)
    - 프레임 딜레이: `Math.round(1000 / fps)` ms.
    - 모든 프레임 완료 후 `gif.finish()` 호출하여 `Blob(type: 'image/gif')` 반환.
 
@@ -87,3 +94,11 @@ clip2gif/
 - **결과 전달:** 녹화 Blob을 `File`로 감싸 기존 편집 파이프라인에 그대로 전달. 촬영 길이를 함께 넘겨, 브라우저가 `duration`을 `Infinity`로 보고할 때 대신 사용하고, 초기 구간은 `fullRange`(전체 선택)로 설정.
 - **정리:** 화면을 닫거나 카메라를 전환하거나 촬영이 끝나면 `stream.getTracks().forEach(t => t.stop())`으로 카메라를 반드시 끔. 진행 중이던 녹화는 버림.
 - **예외 처리:** 프레임이 담기지 않은 녹화(`MIN_RECORDING_BYTES` 미만)는 실패로 처리해 다시 촬영하도록 안내. `getUserMedia` 오류는 `cameraErrorMessage`로 사용자 문구로 변환.
+
+### 3.5. GIF 자르기 (`GifCropper` + `crop.ts` + `gifDecode.ts` + `gifCrop.ts`)
+- **방식:** 영상을 다시 변환하지 않고 완성된 GIF 바이트를 직접 처리. 프레임을 한 장씩 LZW 디코딩해 팔레트 인덱스 배열을 얻고, 선택 영역의 행만 잘라낸 뒤 **같은 팔레트**로 `gif.writeFrame`에 다시 기록. 색을 다시 줄이지 않으므로 화질 손실이 없고, 영상 seek가 없어 빠름.
+- **메모리:** 디코더는 제너레이터로 프레임을 하나씩 내보내고 즉시 인코딩하므로 전체 프레임을 쌓아 두지 않음. 처리는 `gifCrop.worker.ts`에서 수행하고 GIF 버퍼는 Transferable로 전달.
+- **대상 GIF:** 이 앱이 만든 GIF(프레임마다 전체 화면, 인터레이스 없음)만 다룸. 그 외 구조는 오류 처리.
+- **영역 계산:** `moveCrop`, `resizeCrop`(반대쪽 모서리 고정, 최소 32px, 비율 고정 지원), `fitAspect`, `roundCrop`을 순수 함수로 분리해 단위 테스트. 화면 좌표 이동량은 표시 배율로 나눠 GIF 픽셀로 환산.
+- **조작:** Pointer Events + `touch-action: none`. 모서리 핸들의 터치 영역은 44px.
+- **상태:** `ResultModal`이 원본 결과와 현재(잘라낸) 결과를 따로 보관. 자르기는 항상 원본에서 다시 수행하므로 `다시 자르기`·`원본으로`가 가능. 진행 중 취소는 `AbortController`로 워커 종료.
