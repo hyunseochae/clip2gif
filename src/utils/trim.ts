@@ -17,6 +17,11 @@ export function initialRange(duration: number): TrimRange {
   return { start: 0, end: round(Math.min(duration, DEFAULT_DURATION)) }
 }
 
+/** 직접 촬영한 영상처럼 전체를 바로 쓰는 경우의 기본 구간: 0 ~ min(duration, 15) */
+export function fullRange(duration: number): TrimRange {
+  return { start: 0, end: round(Math.min(duration, MAX_DURATION)) }
+}
+
 /** 영상이 최소 구간보다 짧은 경우까지 고려한 실제 최소 간격 */
 function minGap(duration: number) {
   return Math.min(MIN_DURATION, duration)

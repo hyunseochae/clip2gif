@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw, X } from 'lucide-react'
 import logoUrl from './assets/logo.webp'
+import CameraRecorder from './components/CameraRecorder'
 import OptionsPanel from './components/OptionsPanel'
 import ResultModal from './components/ResultModal'
 import TimelineTrimmer, { type TrimPhase, type TrimTarget } from './components/TimelineTrimmer'
@@ -9,8 +10,9 @@ import VideoPreview from './components/VideoPreview'
 import { ghostButton, primaryButton } from './components/ui'
 import { useGifConverter } from './hooks/useGifConverter'
 import { DEFAULT_GIF_OPTIONS, type GifOptions, type TrimRange, type VideoMeta } from './types/gif'
+import { isCameraSupported } from './utils/camera'
 import { buildTimestamps, outputSize } from './utils/timestamps'
-import { initialRange } from './utils/trim'
+import { fullRange, initialRange } from './utils/trim'
 
 /** 종료 지점을 조정한 뒤에는 끝나기 직전부터 재생해 잘리는 위치를 바로 확인할 수 있게 한다 */
 const END_PREROLL = 1
@@ -30,6 +32,10 @@ export default function App() {
   const [range, setRange] = useState<TrimRange | null>(null)
   const [options, setOptions] = useState<GifOptions>(DEFAULT_GIF_OPTIONS)
   const [loadError, setLoadError] = useState<string | null>(null)
+  /** 카메라로 직접 찍은 영상이면 촬영 길이(초), 불러온 파일이면 null */
+  const [recordedDuration, setRecordedDuration] = useState<number | null>(null)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const cameraSupported = useMemo(() => isCameraSupported(), [])
   const videoRef = useRef<HTMLVideoElement>(null)
   const converter = useGifConverter()
   const { status, progress, result, error, convert, cancel, reset } = converter
@@ -47,28 +53,48 @@ export default function App() {
   }, [file])
 
   const selectFile = useCallback(
-    (next: File | null) => {
+    (next: File | null, recorded: number | null = null) => {
       cancel()
       reset()
       setMeta(null)
       setRange(null)
       setLoadError(null)
+      setRecordedDuration(recorded)
       setFile(next)
     },
     [cancel, reset],
   )
 
-  const handleMeta = useCallback((m: VideoMeta) => {
-    setMeta(m)
-    setRange(initialRange(m.duration))
-  }, [])
+  const handleCapture = useCallback(
+    (captured: File, duration: number) => {
+      setCameraOpen(false)
+      selectFile(captured, duration)
+    },
+    [selectFile],
+  )
+
+  const closeCamera = useCallback(() => setCameraOpen(false), [])
+
+  const handleMeta = useCallback(
+    (m: VideoMeta) => {
+      setMeta(m)
+      // 방금 찍은 영상은 바로 GIF 로 만들 수 있게 전체 구간을 선택해 둔다
+      setRange(recordedDuration !== null ? fullRange(m.duration) : initialRange(m.duration))
+    },
+    [recordedDuration],
+  )
 
   const handleVideoError = useCallback(() => {
     setFile(null)
     setMeta(null)
     setRange(null)
-    setLoadError('이 브라우저에서 재생할 수 없는 영상이에요. MP4(H.264)로 변환한 뒤 다시 시도해 주세요.')
-  }, [])
+    setLoadError(
+      recordedDuration !== null
+        ? '촬영한 영상을 불러오지 못했어요. 다시 촬영해 주세요.'
+        : '이 브라우저에서 재생할 수 없는 영상이에요. MP4(H.264)로 변환한 뒤 다시 시도해 주세요.',
+    )
+    setRecordedDuration(null)
+  }, [recordedDuration])
 
   const handleTrim = useCallback((next: TrimRange, target: TrimTarget, phase: TrimPhase) => {
     setRange(next)
@@ -128,7 +154,11 @@ export default function App() {
               설치·로그인·워터마크 없이 바로 만들어요.
             </p>
           </div>
-          <UploadZone onFile={selectFile} error={loadError} />
+          <UploadZone
+            onFile={selectFile}
+            onRecord={cameraSupported ? () => setCameraOpen(true) : undefined}
+            error={loadError}
+          />
         </main>
       ) : (
         <>
@@ -166,6 +196,7 @@ export default function App() {
                 range={range}
                 speed={options.speed}
                 suspended={converting || status === 'done'}
+                durationHint={recordedDuration}
                 onMeta={handleMeta}
                 onError={handleVideoError}
               />
@@ -258,6 +289,8 @@ export default function App() {
           </main>
         </>
       )}
+
+      {cameraOpen && <CameraRecorder onCapture={handleCapture} onClose={closeCamera} />}
 
       {status === 'done' && result && <ResultModal result={result} onClose={reset} />}
     </div>

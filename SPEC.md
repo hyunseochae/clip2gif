@@ -30,11 +30,13 @@ clip2gif/
 │   ├── utils/
 │   │   ├── frameExtractor.ts    # <video> + <canvas> 기반 구간 프레임 추출기
 │   │   ├── timeFormat.ts        # 초 -> MM:SS.s 포맷팅 유틸
-│   │   └── shareOrDownload.ts   # 파일 다운로드 및 Web Share API 래퍼
+│   │   ├── shareOrDownload.ts   # 파일 다운로드 및 Web Share API 래퍼
+│   │   └── camera.ts            # 카메라 촬영 지원 여부, 녹화 형식 선택, 오류 문구
 │   ├── hooks/
 │   │   └── useGifConverter.ts   # 프레임 추출 + 워커 인코딩 상태 관리 훅
 │   └── components/
-│       ├── UploadZone.tsx       # 파일 업로드 및 라이브 포토 팁 안내
+│       ├── UploadZone.tsx       # 파일 업로드, [지금 만들기] 버튼, 라이브 포토 팁 안내
+│       ├── CameraRecorder.tsx   # 카메라 촬영 화면 (getUserMedia + MediaRecorder)
 │       ├── VideoPreview.tsx     # 선택 구간 자동 루프 비디오 플레이어
 │       ├── TimelineTrimmer.tsx  # 듀얼 핸들 구간 선택 슬라이더 + ±0.1s 미세조정
 │       ├── OptionsPanel.tsx     # FPS, 해상도, 속도, 재생 방식 설정 UI
@@ -76,3 +78,12 @@ clip2gif/
 - **인라인 재생 필수:** `<video>` 태그에 반드시 `playsInline`, `muted` 속성을 추가하여 아이폰에서 전체 화면 플레이어로 강제 전환되는 현상 방지.
 - **변환 취소:** `AbortController`를 사용해 변환 도중 취소 버튼 클릭 시 `seek` 루프 중단 및 Worker 종료.
 - **공유 기능:** `navigator.canShare({ files: [gifFile] })` 지원 시 네이티브 공유 시트 호출, 미지원 환경에서는 일반 파일 다운로드로 폴백.
+
+### 3.4. 지금 만들기 - 카메라 촬영 (`CameraRecorder` + `camera.ts`)
+- **카메라 열기:** `navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal }, width: { ideal: 1280 }, height: { ideal: 720 } } })`. HTTPS(또는 localhost)에서만 동작하며, 미지원 환경에서는 버튼을 숨김(`isCameraSupported`).
+- **미리보기:** `<video playsInline muted autoPlay>`에 `srcObject`로 연결. 전면 카메라·웹캠은 미리보기만 좌우 반전하고 녹화 결과는 반전하지 않음.
+- **녹화:** `MediaRecorder` 사용. 형식은 `video/mp4` → `video/webm` 순으로 `isTypeSupported`를 확인해 선택하고, 코덱은 브라우저에 맡김. (MP4는 Safari의 기본 형식이며 Chrome에서도 길이 정보가 정확하고 seek가 빠름)
+- **길이 제한:** 타이머로 경과 시간을 재서 `MAX_RECORD_SECONDS`(15초)에 자동 종료. 실수 방지를 위해 0.5초 이내에는 종료 불가.
+- **결과 전달:** 녹화 Blob을 `File`로 감싸 기존 편집 파이프라인에 그대로 전달. 촬영 길이를 함께 넘겨, 브라우저가 `duration`을 `Infinity`로 보고할 때 대신 사용하고, 초기 구간은 `fullRange`(전체 선택)로 설정.
+- **정리:** 화면을 닫거나 카메라를 전환하거나 촬영이 끝나면 `stream.getTracks().forEach(t => t.stop())`으로 카메라를 반드시 끔. 진행 중이던 녹화는 버림.
+- **예외 처리:** 프레임이 담기지 않은 녹화(`MIN_RECORDING_BYTES` 미만)는 실패로 처리해 다시 촬영하도록 안내. `getUserMedia` 오류는 `cameraErrorMessage`로 사용자 문구로 변환.

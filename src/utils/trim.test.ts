@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { initialRange, moveEnd, moveRange, moveStart } from './trim'
+import { fullRange, initialRange, moveEnd, moveRange, moveStart } from './trim'
 
 describe('initialRange', () => {
   it('긴 영상은 0~5초', () => {
@@ -7,6 +7,15 @@ describe('initialRange', () => {
   })
   it('5초보다 짧으면 전체', () => {
     expect(initialRange(3.2)).toEqual({ start: 0, end: 3.2 })
+  })
+})
+
+describe('fullRange', () => {
+  it('15초 이하면 영상 전체', () => {
+    expect(fullRange(8.42)).toEqual({ start: 0, end: 8.42 })
+  })
+  it('15초를 넘으면 앞에서부터 15초', () => {
+    expect(fullRange(15.04)).toEqual({ start: 0, end: 15 })
   })
 })
 

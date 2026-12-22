@@ -11,11 +11,22 @@ interface Props {
   speed: number
   /** 변환 중에는 미리보기를 멈춰 디코더를 양보한다 */
   suspended: boolean
+  /** 직접 촬영한 영상의 길이(초). 브라우저가 길이를 알려주지 않을 때 대신 쓴다. */
+  durationHint?: number | null
   onMeta: (meta: VideoMeta) => void
   onError: () => void
 }
 
-export default function VideoPreview({ videoRef, src, range, speed, suspended, onMeta, onError }: Props) {
+export default function VideoPreview({
+  videoRef,
+  src,
+  range,
+  speed,
+  suspended,
+  durationHint,
+  onMeta,
+  onError,
+}: Props) {
   const [playing, setPlaying] = useState(false)
   const ready = range !== null
   const start = range?.start ?? 0
@@ -75,23 +86,29 @@ export default function VideoPreview({ videoRef, src, range, speed, suspended, o
   const handleLoadedMetadata = () => {
     const video = videoRef.current
     if (!video) return
-    const emit = () => {
-      if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) {
+    const emit = (duration: number) => {
+      if (!video.videoWidth || !video.videoHeight || !Number.isFinite(duration) || duration <= 0) {
         onError()
         return
       }
-      onMeta({ duration: video.duration, width: video.videoWidth, height: video.videoHeight })
+      onMeta({ duration, width: video.videoWidth, height: video.videoHeight })
     }
     if (Number.isFinite(video.duration)) {
-      emit()
+      emit(video.duration)
       return
     }
-    // MediaRecorder 로 만든 WebM 등은 duration 이 Infinity 로 나온다 → 끝으로 seek 해서 실제 길이를 얻는다
+    // MediaRecorder 로 만든 WebM 등은 duration 이 Infinity 로 나온다.
+    // 직접 촬영한 영상이면 측정해 둔 길이를 쓰고,
+    if (durationHint) {
+      emit(durationHint)
+      return
+    }
+    // 아니면 끝으로 seek 해서 실제 길이를 얻는다
     const onDurationChange = () => {
       if (!Number.isFinite(video.duration)) return
       video.removeEventListener('durationchange', onDurationChange)
       video.currentTime = 0
-      emit()
+      emit(video.duration)
     }
     video.addEventListener('durationchange', onDurationChange)
     video.currentTime = 1e101

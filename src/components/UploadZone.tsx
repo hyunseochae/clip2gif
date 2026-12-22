@@ -1,9 +1,12 @@
 import { useRef, useState, type DragEvent } from 'react'
-import { Info, ShieldCheck, Upload } from 'lucide-react'
-import { focusRing } from './ui'
+import { Camera, Info, ShieldCheck, Upload } from 'lucide-react'
+import ViewfinderCorners from './ViewfinderCorners'
+import { focusRing, primaryButton } from './ui'
 
 interface Props {
   onFile: (file: File) => void
+  /** 카메라 촬영을 지원하는 환경에서만 전달한다. 없으면 [지금 만들기] 버튼을 숨긴다. */
+  onRecord?: () => void
   error?: string | null
 }
 
@@ -14,15 +17,7 @@ function isVideo(file: File) {
   return file.type.startsWith('video/') || VIDEO_EXT.test(file.name)
 }
 
-// 로고 속 프레임의 모서리 표시(뷰파인더)를 본뜬 장식
-const CORNERS = [
-  'left-4 top-4 rounded-tl-xl border-l-2 border-t-2',
-  'right-4 top-4 rounded-tr-xl border-r-2 border-t-2',
-  'bottom-4 left-4 rounded-bl-xl border-b-2 border-l-2',
-  'bottom-4 right-4 rounded-br-xl border-b-2 border-r-2',
-]
-
-export default function UploadZone({ onFile, error }: Props) {
+export default function UploadZone({ onFile, onRecord, error }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const [typeError, setTypeError] = useState(false)
@@ -56,21 +51,15 @@ export default function UploadZone({ onFile, error }: Props) {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`group relative flex min-h-[15rem] flex-1 flex-col lg:min-h-[26rem] items-center justify-center gap-3 rounded-3xl border px-6 text-center transition-colors ${focusRing} ${
+        className={`group relative flex min-h-[11rem] flex-1 flex-col items-center sm:min-h-[15rem] lg:min-h-[22rem] justify-center gap-3 rounded-3xl border px-6 text-center transition-colors ${focusRing} ${
           dragging
             ? 'border-neon-mint/70 bg-neon-mint/10 shadow-glow'
             : 'border-white/10 bg-white/[0.04] shadow-glass hover:bg-white/[0.06] active:bg-white/[0.08]'
         }`}
       >
-        {CORNERS.map((corner) => (
-          <span
-            key={corner}
-            aria-hidden
-            className={`pointer-events-none absolute h-6 w-6 transition-colors ${corner} ${
-              dragging ? 'border-neon-mint' : 'border-neon-mint/60 group-hover:border-neon-mint'
-            }`}
-          />
-        ))}
+        <ViewfinderCorners
+          className={dragging ? 'border-neon-mint' : 'border-neon-mint/60 group-hover:border-neon-mint'}
+        />
         <span className="mb-1 flex h-16 w-16 items-center justify-center rounded-2xl bg-neon-mint/10 text-neon-mint shadow-glow">
           <Upload className="h-7 w-7" aria-hidden />
         </span>
@@ -91,6 +80,20 @@ export default function UploadZone({ onFile, error }: Props) {
           e.target.value = '' // 같은 파일을 다시 선택할 수 있도록
         }}
       />
+
+      {onRecord && (
+        <button
+          type="button"
+          onClick={onRecord}
+          className={`flex h-16 shrink-0 items-center justify-center gap-3 rounded-2xl ${primaryButton}`}
+        >
+          <Camera className="h-6 w-6" aria-hidden />
+          <span className="flex flex-col items-start leading-tight">
+            <span className="text-base">지금 만들기</span>
+            <span className="text-xs font-medium text-ink-950/70">카메라로 찍어서 바로 GIF로</span>
+          </span>
+        </button>
+      )}
 
       {message && (
         <p
